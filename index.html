@@ -89,7 +89,7 @@ button,select,input[type=text],input[type=number]{font:inherit;color:var(--tx)}
 <section id="p2" class="hide">
   <input type="text" class="sq" placeholder="Tìm tên hoặc mã hợp đồng (vd: 68)" autocomplete="off">
   <div class="card" id="chkCard"><b>Đối chiếu ảnh đồng hồ</b>
-    <div class="s" style="font-size:13px;color:var(--mu);margin:4px 0 8px">Chọn nhiều ảnh có ghi chú dạng <b>53-141-Hoàng Văn Chư-1204</b> (STT, mã hợp đồng, tên, chỉ số). App so với dữ liệu đã quét ở tab 1.</div>
+    <div class="s" style="font-size:13px;color:var(--mu);margin:4px 0 8px">Chọn nhiều ảnh có ghi chú dạng <b>53-141-Hoàng Văn Chư-1204</b> (STT, mã hợp đồng, tên, chỉ số). App so với dữ liệu đã quét ở tab 1. Có API key thì app còn <b>tự đọc số trên mặt đồng hồ</b> (các chữ số đen, bỏ số đỏ) và so với ghi chú.</div>
     <div class="row"><button class="btn" id="bChk">Chọn ảnh đồng hồ</button><input type="file" id="fChk" accept="image/*" multiple class="hide"><select id="chkM" style="flex:1;min-width:140px;padding:10px;border-radius:8px;border:1px solid var(--bd);background:var(--bg);color:var(--tx)"></select></div>
     <div class="st" id="chkSt"></div><div id="chkSum"></div><div class="chips" id="chkChips"></div><div id="chkList"></div>
     <button class="btn dg" id="chkClr" style="width:100%;margin-top:8px">Xóa kết quả đối chiếu</button></div>
@@ -457,7 +457,8 @@ function initSearch(){
     renderList();renderCmp();renderRem();renderChk();
   }});
 }
-var CHKF='all',LIMK=50,CHK_PROMPT='This is a Timemark photo of a water meter. At the bottom is a line starting with "Ghi chú:" in the format STT-contract code-full name-meter reading (example: 53-141-Hoàng Văn Chư-1204). Read that line. Return ONLY JSON: {"stt":number,"ma":number,"ten":"full name","v":number}. If you cannot read it return {}.';
+var CHKF='all',LIMK=50,CHK_PROMPT='This is a Timemark photo of a water meter. Do two things. (1) At the bottom is a line starting with "Ghi chú:" in the format STT-contract code-full name-meter reading (example: 53-141-Hoàng Văn Chư-1204). Read that line. (2) Separately read the meter face itself: the main register digits in black (cubic meters, m3). Ignore red digits, the small dials and pointers, and ignore the Timemark overlay text. If a digit is between two values, use the lower digit and set conf to "low". Return ONLY JSON: {"stt":number,"ma":number,"ten":"full name","v":number,"dial":number or null,"conf":"high" or "low"}. v is the reading from the note line, dial is the reading from the meter face. If you cannot read the note return {"dial":...} only. If nothing is readable return {}.';
+var DIAL_PROMPT='This is a photo of a water meter (đồng hồ nước). Read ONLY the meter face: the main register digits in black (cubic meters, m3), as one integer. Ignore red digits, the small dials and pointers, and ignore any text overlay such as the Timemark note at the bottom. If a digit is between two values, use the lower digit and set conf to "low". Return ONLY JSON: {"dial":integer or null,"conf":"high" or "low"}. If the digits are not readable return {"dial":null}.';
 function parseNote(name){
   var b=name.normalize('NFC').replace(/\.[^.]+$/,'').replace(/_/g,' '),i=b.search(/Ghi\s*ch[úu]\s*[-:]/i);
   if(i<0)return null;
@@ -481,12 +482,17 @@ function chkStatus(c){
     o.diff=o.scan-c.v;
     if(o.diff!==0){if(Math.abs(o.diff)>30)up(2,'Chênh '+(o.diff>0?'+':'')+o.diff+' m³, lớn hơn 30');else up(1,'Lệch '+(o.diff>0?'+':'')+o.diff+' m³')}
   }
+  if(c.dial!=null&&c.dial!==c.v){
+    up(c.conf==='low'?1:2,'Mặt đồng hồ đọc '+c.dial+', ghi chú '+c.v+(c.conf==='low'?' (số khó đọc, xem lại ảnh)':''));
+    if(o.scan!=null&&c.dial!==o.scan)o.msgs.push('Mặt đồng hồ cũng khác sổ ('+o.scan+')');
+  }
   if(mi>0&&f[mi-1].v!=null){
     var pv=f[mi-1].v;
     if(c.v-pv<0)up(2,'Số âm: chỉ số ảnh nhỏ hơn tháng trước ('+pv+') là '+(c.v-pv)+' m³');
     if(o.scan!=null&&o.scan-pv<0)up(2,'Chỉ số quét nhỏ hơn tháng trước ('+pv+')');
+    if(c.dial!=null&&c.dial-pv<0)up(2,'Mặt đồng hồ nhỏ hơn tháng trước ('+pv+')');
   }
-  if(!o.msgs.length)o.msgs.push('Khớp');
+  if(!o.msgs.length)o.msgs.push(c.dial!=null?'Khớp (cả ghi chú và mặt đồng hồ)':'Khớp');
   return o;
 }
 function chkRows(){var L=(DB.p[DB.cur]&&DB.p[DB.cur].chk)||[];return L.map(function(c){return {c:c,s:chkStatus(c)}})}
@@ -502,7 +508,7 @@ function renderChk(){
   }).sort(function(a,b){return b.s.lv-a.s.lv}),h='';
   L.slice(0,LIMK).forEach(function(x){
     var c=x.c,s=x.s,col=s.lv===2?'var(--up)':s.lv===1?'var(--wr)':'var(--dn)',lb=s.lv===2?'Xem lại':s.lv===1?'Lệch nhỏ':'Khớp',ix=s.r?rows.indexOf(s.r):-1;
-    h+='<div class="item"'+(ix>=0?' data-i="'+ix+'"':'')+' style="border-left:4px solid '+col+';padding-left:8px"><div class="l"><div class="n">'+(c.stt?c.stt+' · ':'')+c.num+' · '+esc(c.ten)+'</div><div class="s">Ảnh T'+(c.m+1)+': <b>'+c.v+'</b> · Sổ: <b>'+(s.scan==null?'-':s.scan)+'</b>'+(s.diff!=null?' · chênh '+(s.diff>0?'+':'')+s.diff+' m³':'')+'</div><div style="font-size:13px;color:'+col+'">'+esc(s.msgs.join(' · '))+'</div></div><div class="r"><span class="bd" style="border-color:'+col+';color:'+col+'">'+lb+'</span></div></div>';
+    h+='<div class="item"'+(ix>=0?' data-i="'+ix+'"':'')+' style="border-left:4px solid '+col+';padding-left:8px"><div class="l"><div class="n">'+(c.stt?c.stt+' · ':'')+c.num+' · '+esc(c.ten)+'</div><div class="s">Ảnh T'+(c.m+1)+' (ghi chú): <b>'+c.v+'</b>'+(c.dial!=null?' · Mặt ĐH: <b>'+c.dial+'</b>':'')+' · Sổ: <b>'+(s.scan==null?'-':s.scan)+'</b>'+(s.diff!=null?' · chênh '+(s.diff>0?'+':'')+s.diff+' m³':'')+'</div><div style="font-size:13px;color:'+col+'">'+esc(s.msgs.join(' · '))+'</div></div><div class="r"><span class="bd" style="border-color:'+col+';color:'+col+'">'+lb+'</span></div></div>';
   });
   if(L.length>LIMK)h+='<button class="btn sec" id="moreK" style="width:100%;margin-top:8px">Xem thêm ('+(L.length-LIMK)+')</button>';
   $('chkList').innerHTML=h||(ev.length?'<div class="s" style="padding:8px 0;color:var(--mu)">Không có mục phù hợp.</div>':'');
@@ -518,23 +524,25 @@ function initChk(){
   twoTap($('chkClr'),function(){DB.p[DB.cur].chk=[];save();renderChk()});
   $('fChk').onchange=async function(e){
     var fs=Array.prototype.slice.call(e.target.files);e.target.value='';if(!fs.length)return;
-    var P=DB.p[DB.cur];P.chk=P.chk||[];var ok=0,bad=0,sample=await getSample(),key=$('apiKey').value.trim();
+    var P=DB.p[DB.cur];P.chk=P.chk||[];var ok=0,bad=0,nd=0,sample=await getSample(),key=$('apiKey').value.trim();
     for(var i=0;i<fs.length;i++){
       $('chkSt').textContent='Đang đọc ảnh '+(i+1)+'/'+fs.length+'...';
-      var f=fs[i],c=parseNote(f.name);
-      if(!c&&(sample||key)){
+      var f=fs[i],c=parseNote(f.name),dial=null,conf='';
+      if(sample||key){
         try{
-          var bl=await prep({file:f,rot:0}),res=sample?await sample(CHK_PROMPT,{images:[bl],modelTier:'default',cache:false}):await askApi(bl,key,CHK_PROMPT);
+          var bl=await prep({file:f,rot:0}),pr=c?DIAL_PROMPT:CHK_PROMPT,res=sample?await sample(pr,{images:[bl],modelTier:'default',cache:false}):await askApi(bl,key,pr);
           var t=res.text,j=JSON.parse(t.slice(t.indexOf('{'),t.lastIndexOf('}')+1));
-          if(j&&j.ma&&j.v!=null)c={stt:j.stt?+j.stt:0,num:+j.ma,ten:String(j.ten||'').trim(),v:+j.v,date:'',mon:null};
+          if(j&&j.dial!=null&&!isNaN(Number(j.dial))){dial=Math.round(Number(j.dial));conf=j.conf==='low'?'low':'high'}
+          if(!c&&j&&j.ma&&j.v!=null)c={stt:j.stt?+j.stt:0,num:+j.ma,ten:String(j.ten||'').trim(),v:+j.v,date:'',mon:null};
         }catch(x){}
       }
       if(!c){bad++;continue}
+      c.dial=dial;c.conf=conf;if(dial==null&&(sample||key))nd++;
       var sl=$('chkM').value;c.m=sl==='auto'?(c.mon!=null?c.mon:latest()):+sl;c.fn=f.name;c.t=Date.now();
       P.chk=P.chk.filter(function(x){return !(x.num===c.num&&x.m===c.m)});P.chk.unshift(c);ok++;
     }
     P.chk=P.chk.slice(0,3000);save();renderChk();
-    $('chkSt').textContent='Đã đối chiếu '+ok+'/'+fs.length+' ảnh.'+(bad?' '+bad+' ảnh không đọc được ghi chú (tên file không có ghi chú dạng STT-mã-tên-chỉ số'+(sample||key?'':', cần API key để app đọc từ ảnh')+').':'');
+    $('chkSt').textContent='Đã đối chiếu '+ok+'/'+fs.length+' ảnh.'+(nd?' '+nd+' ảnh chưa đọc được số trên mặt đồng hồ.':'')+(bad?' '+bad+' ảnh không đọc được ghi chú (tên file không có ghi chú dạng STT-mã-tên-chỉ số'+(sample||key?'':', cần API key để app đọc từ ảnh')+').':'')+(!(sample||key)?' Nhập API key ở tab 1 để app tự đọc số trên mặt đồng hồ.':'');
   };
 }
 /* ---- điều hướng ---- */
@@ -751,8 +759,8 @@ $('bX').onclick=async function(){
   cmpData().filter(function(x){return x.dt.length>=2}).sort(function(a,b){return b.dt.length-a.dt.length}).forEach(function(x){em3+=debtM3(x.r,x.dt);emo+=debtMoney(x.r,x.dt);E.push([x.r.ma,x.r.ten,x.dt.length,x.dt.map(function(i){return 'T'+(i+1)}).join(', '),debtM3(x.r,x.dt),debtMoney(x.r,x.dt),phoneOf(x.r)||x.r.gc])});E.push(['','TỔNG','','',em3,emo,'']);
   var F=[['Mã','Khách hàng','Tháng','Số tiền (đ)','Ghi chú']],LL=latest();
   rows.forEach(function(r){ckList(r,LL).filter(function(x){return !x.paid}).forEach(function(x){F.push([r.ma,r.ten,'T'+(x.i+1),x.amt,x.t])})});
-  var G=[['STT','Mã HĐ','Tên','Tháng','Chỉ số ảnh','Chỉ số sổ','Chênh (m3)','Kết quả','Ghi chú']];
-  chkRows().sort(function(a,b){return b.s.lv-a.s.lv}).forEach(function(x){G.push([x.c.stt||'',x.c.num,x.c.ten,'T'+(x.c.m+1),x.c.v,x.s.scan==null?'':x.s.scan,x.s.diff==null?'':x.s.diff,x.s.lv===2?'Xem lại':x.s.lv===1?'Lệch nhỏ':'Khớp',x.s.msgs.join('; ')])});
+  var G=[['STT','Mã HĐ','Tên','Tháng','Chỉ số ảnh (ghi chú)','Số đọc mặt đồng hồ','Chỉ số sổ','Chênh (m3)','Kết quả','Ghi chú']];
+  chkRows().sort(function(a,b){return b.s.lv-a.s.lv}).forEach(function(x){G.push([x.c.stt||'',x.c.num,x.c.ten,'T'+(x.c.m+1),x.c.v,x.c.dial==null?'':x.c.dial,x.s.scan==null?'':x.s.scan,x.s.diff==null?'':x.s.diff,x.s.lv===2?'Xem lại':x.s.lv===1?'Lệch nhỏ':'Khớp',x.s.msgs.join('; ')])});
   var FN=fname()+'.xlsx',wb=XLSX.utils.book_new();
   [['Chỉ số (đã điền)',A],['Lượng dùng (m3)',B],['So sánh T'+(s+1),D],['Thu tiền và ghi chú',C],['Nợ nhiều tháng',E],['Nhắc chuyển khoản',F],['Đối chiếu ảnh',G]].forEach(function(p){
     var ws=XLSX.utils.aoa_to_sheet(p[1]);ws['!cols']=[{wch:11},{wch:24}].concat(p[1][0].slice(2).map(function(){return {wch:11}}));
